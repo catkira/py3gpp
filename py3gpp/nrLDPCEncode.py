@@ -221,7 +221,9 @@ def _encode_thangaraj(B, Zc, msg):
             temp = np.mod(temp + _mul_sh(msg[j * Zc :][:Zc], B[i, j]), 2)
     
     p1_sh = B[1, N - M] if B[2, N - M] == -1 else B[2, N - M]
-    cw[(N - M) * Zc :][: Zc] = _mul_sh(temp, Zc - p1_sh)
+    # For BG1, Zc=104 and p1_sh=105, the raw inverse shift is -1,
+    # which _mul_sh reserves for an absent block.
+    cw[(N - M) * Zc :][: Zc] = _mul_sh(temp, (-int(p1_sh)) % Zc)
 
     # find p2, p3, p4
     for i in range(3):
