@@ -4,6 +4,11 @@ from py3gpp.nrLDPCEncode import nrLDPCEncode
 from py3gpp.nrCodeBlockSegmentLDPC import nrCodeBlockSegmentLDPC
 from py3gpp.nrDLSCHInfo import nrDLSCHInfo
 from py3gpp.nrCRCEncode import nrCRCEncode
+from py3gpp.nrRateMatchLDPC import nrRateMatchLDPC
+from py3gpp.nrRateRecoverLDPC import nrRateRecoverLDPC
+from py3gpp.nrLDPCDecode import nrLDPCDecode
+from py3gpp.nrCodeBlockDesegmentLDPC import nrCodeBlockDesegmentLDPC
+from py3gpp.nrCRCDecode import nrCRCDecode
 
 @pytest.mark.parametrize("K", [2560])
 @pytest.mark.parametrize("C", [1, 2, 3])
@@ -17,7 +22,8 @@ def test_nrLDPCEncode(K, C, F, bgn):
     codedcbs_2 = nrLDPCEncode(cbs.copy(), bgn, algo = 'thangaraj')
     assert np.array_equal(codedcbs_1, codedcbs_2)
 
-def test_nrLDPCEncode_sionna_bg2_k640_valid_case():
+@pytest.mark.parametrize("algo", ["sionna", "thangaraj"])
+def test_nrLDPCEncode_bg2_k640_roundtrip(algo):
     tbs = 552
     R = 120 / 1024
 
@@ -32,9 +38,18 @@ def test_nrLDPCEncode_sionna_bg2_k640_valid_case():
     tb_crc = nrCRCEncode(tb, info["CRC"])[:, 0].astype(np.int8)
     cbs = nrCodeBlockSegmentLDPC(tb_crc, info["BGN"])
 
-    encoded = nrLDPCEncode(cbs, info["BGN"], algo="sionna")
-
+    encoded = nrLDPCEncode(cbs, info["BGN"], algo=algo)
     assert encoded.shape == (info["N"], info["C"])
+
+    # Both encoders can agree on a wrong lifting set. Check a noiseless round trip.
+    matched = nrRateMatchLDPC(encoded, 4608, rv=0, mod="QPSK", nLayers=1)
+    llrs = (1 - 2 * matched) * 50.0
+    recovered = nrRateRecoverLDPC(llrs, tbs, R, rv=0, mod="QPSK", nLayers=1)
+    decoded, _ = nrLDPCDecode(recovered, info["BGN"], maxNumIter=25)
+    block, _ = nrCodeBlockDesegmentLDPC(decoded, info["BGN"], len(tb_crc))
+    payload, crc_error = nrCRCDecode(block, info["CRC"])
+    assert crc_error == 0
+    np.testing.assert_array_equal(payload[:, 0], tb)
 
 if __name__ == '__main__':
     bgn = 2
@@ -42,4 +57,5 @@ if __name__ == '__main__':
     K = 2560
     F = 36
     test_nrLDPCEncode(K, C, F, bgn)
-    test_nrLDPCEncode_sionna_bg2_k640_valid_case()
+    for algo in ("sionna", "thangaraj"):
+        test_nrLDPCEncode_bg2_k640_roundtrip(algo)

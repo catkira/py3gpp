@@ -1,7 +1,7 @@
 import numpy as np
 import scipy as sp
 from importlib_resources import files, as_file # importlib.resources only works for Python >= 3.9
-from py3gpp.nrDLSCHInfo import getZlist, getZarray
+from py3gpp.nrDLSCHInfo import getZarray
 from py3gpp import codes
 
 # This function is from Sionna
@@ -258,44 +258,27 @@ def nrLDPCEncode(cbs, bgn, algo = 'sionna'):
     if bgn == 1:
         nsys = 22
         ncwnodes = 66
-    else:
+    elif bgn == 2:
         nsys = 10
         ncwnodes = 50
-    Zc = int(K / nsys)
-    assert Zc in getZlist(), f'Zc = {Zc} is not a valid value'
+    else:
+        raise ValueError(f'bgn = {bgn} is not supported')
+
+    Zc, remainder = divmod(K, nsys)
+    if remainder:
+        raise ValueError(f'K = {K} must be a multiple of {nsys} for bgn = {bgn}')
+
+    # K already includes filler bits. Use the set containing Zc rather than
+    # repeating the lifting size selection from segmentation (TS 38.212, Table 5.3.2-1).
+    for i_ls, sizes in enumerate(getZarray()):
+        if Zc in sizes:
+            break
+    else:
+        raise ValueError(f'Zc = {Zc} is not a valid value')
 
     # calculate output size (N)
     N = int(Zc * ncwnodes)
     codedcbs = np.zeros((N + 2 * Zc, C)).astype(np.int8)
-
-    # find i_ls
-    if bgn == 1:
-        k_b = 22
-    elif bgn == 2:
-        if K > 640:
-            k_b = 10
-        elif K > 560:
-            k_b = 9
-        elif K > 192:
-            k_b = 8
-        else:
-            k_b = 6
-    else:
-        raise ValueError(f'bgn = {bgn} is not supported')
-
-    Zarray = getZarray()
-    min_val = 100000
-    i_ls = None
-    for i, s in enumerate(Zarray):
-        for s1 in s:
-            x = k_b * s1
-            if  x >= K:
-                # valid solution
-                if x < min_val:
-                    min_val = x
-                    i_ls = i
-    assert i is not None, 'could not find i_ls'
-    # print(f'K = {K}, bgn = {bgn} => Zc = {Zc}, k_b = {k_b}, N = {N}, R = {K / N}, i_ls = {i_ls}')
 
     # replace filler bits with 0
     fill_indices = (cbs[:, 0] == -1)  # filler bits are at identical locations in every segment
