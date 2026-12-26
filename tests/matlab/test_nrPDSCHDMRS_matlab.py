@@ -45,17 +45,17 @@ def eng():
     eng.quit()
 
 @pytest.mark.parametrize('typeA_pos', [2, 3])
-@pytest.mark.parametrize('symb_alloc', [[2, 12]])
+@pytest.mark.parametrize('mapping, symb_alloc', [('A', [2, 12]), ('B', [6, 8])])
 @pytest.mark.parametrize('dmrs_add_pos', [0, 1, 2, 3])
 @pytest.mark.parametrize('PRBSet', [list(range(0, 132)), list(range(60, 132)), list(range(30, 60))])
 @pytest.mark.parametrize('dmrs_cfg_type', [1, 2])
-def test_nr_pdschdmrs_matlab(symb_alloc, dmrs_add_pos, typeA_pos, PRBSet, dmrs_cfg_type, eng):
+def test_nr_pdschdmrs_matlab(mapping, symb_alloc, dmrs_add_pos, typeA_pos, PRBSet, dmrs_cfg_type, eng):
     eng.cd(os.path.dirname(__file__))
 
     cfg = {}
     cfg['n_size_bwp'] = 132
     cfg['n_start_bwp'] = 0
-    cfg['MappingType'] = "A"
+    cfg['MappingType'] = mapping
     cfg['DMRSTypeAPosition'] = typeA_pos
     cfg['DMRSLength'] = 1
     cfg['DMRSAdditionalPosition'] = dmrs_add_pos
@@ -70,5 +70,5 @@ def test_nr_pdschdmrs_matlab(symb_alloc, dmrs_add_pos, typeA_pos, PRBSet, dmrs_c
 
 if __name__ == '__main__':
     _eng = matlab.engine.connect_matlab()
-    test_nr_pdschdmrs([2, 12], 1, 2, list(range(2, 130)), 2, _eng)
+    test_nr_pdschdmrs_matlab('B', [6, 8], 1, 2, list(range(2, 130)), 2, _eng)
     _eng.quit()

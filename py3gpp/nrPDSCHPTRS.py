@@ -7,18 +7,21 @@ from py3gpp.nrPRBS import nrPRBS
 from py3gpp.nrSymbolModulate import nrSymbolModulate
 from py3gpp.configs.nrPDSCHConfig import nrPDSCHConfig
 from py3gpp.configs.nrCarrierConfig import nrCarrierConfig
-from py3gpp.nrPDSCHDMRS import PDSCHDMRSSyms
+from py3gpp.nrPDSCHDMRS import PDSCHDMRSSyms, _pdsch_symbols
 
 def nrPDSCHPTRS(carrier: nrCarrierConfig, cfg: nrPDSCHConfig):
     if cfg.EnablePTRS == 0:
         return []
 
-    bwp_size = cfg.NRBSize * cfg.NSizeBWP
+    bwp_size = cfg.NRBSize * (cfg.NSizeBWP or carrier.NSizeGrid)
 
     # Generates first DMRS symbol (l0)
     n_scid = 0
-    dmrs_occupied_syms = PDSCHDMRSSyms(cfg)
-    cinit_dmrs = PDSCHPTRScinit(carrier.SymbolsPerSlot, carrier.NSlot, dmrs_occupied_syms[0], cfg.DMRS.NIDNSCID, n_scid)
+    dmrs_occupied_syms = PDSCHDMRSSyms(cfg, carrier.SymbolsPerSlot)
+    if not dmrs_occupied_syms.size:
+        return np.array([], dtype=complex)
+    nid = carrier.NCellID if isinstance(cfg.DMRS.NIDNSCID, list) else cfg.DMRS.NIDNSCID
+    cinit_dmrs = PDSCHPTRScinit(carrier.SymbolsPerSlot, carrier.NSlot, dmrs_occupied_syms[0], nid, n_scid)
     dmrs_prbs = nrPRBS(cinit_dmrs, bwp_size)
     dmrs_sym = nrSymbolModulate(dmrs_prbs, "QPSK")
 
@@ -58,32 +61,21 @@ def PTRSPRBSet(cfg: nrPDSCHConfig):
     return prb_set
 
 
-# LUT for PTRS occupied symbols positions
 def PDSCHPTRSSyms(carrier: nrCarrierConfig, cfg: nrPDSCHConfig):
-    # First get DMRS symbols
-    dmrs_syms = PDSCHDMRSSyms(cfg)
-    # Then calculate positions of PTRS
-    A_pos = cfg.DMRS.DMRSTypeAPosition
+    # TS 38.211 section 7.4.1.2.2: start at the first allocated symbol,
+    # then restart the spacing after each DM-RS (the last symbol for a pair).
+    allocated, dmrs = _pdsch_symbols(cfg, carrier.SymbolsPerSlot)
     td = cfg.PTRS.TimeDensity
+    occupied = []
+    next_symbol = 0
+    for symbol in allocated:
+        if symbol in dmrs:
+            next_symbol = symbol + td
+        elif symbol >= next_symbol:
+            occupied.append(symbol)
+            next_symbol = symbol + td
+    return np.array(occupied, dtype=int)
 
-    ptrs_cnt = td-1
-    occupied_syms = np.array([], dtype=int)
-    for i in range(cfg.SymbolAllocation[0], carrier.SymbolsPerSlot):
-        if i == A_pos:
-            ptrs_cnt = 0
-            continue
-
-        if i in dmrs_syms:
-            ptrs_cnt = 0
-            continue
-
-        ptrs_cnt += 1
-
-        if ptrs_cnt == td:
-            occupied_syms = np.append(occupied_syms, i)
-            ptrs_cnt = 0
-
-    return occupied_syms
 
 def PDSCHPTRScinit(sps, n_slot, n_symb, NIDSCID, n_scid):
     return 2**17 * (sps * n_slot + n_symb + 1) * (2*NIDSCID + 1) + 2*NIDSCID + n_scid
