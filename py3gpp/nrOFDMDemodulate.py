@@ -1,87 +1,103 @@
+"""5G NR OFDM demodulation per 3GPP TS 38.211 sections 5.3.1 and 5.4."""
+
 import numpy as np
 from py3gpp.nrOFDMInfo import nrOFDMInfo
-from py3gpp.configs.nrCarrierConfig import nrCarrierConfig
 
-# TODO: implement CyclicPrefixFraction
+
 def nrOFDMDemodulate(
     carrier=None,
     waveform=None,
     nrb=None,
     scs=None,
     initialNSlot=None,
-    CyclicPrefix="normal",
+    CyclicPrefix=None,
     Nfft=None,
     SampleRate=None,
     CarrierFrequency=0,
     CyclicPrefixFraction=0.5,
 ):
     if waveform is None:
-        print("Error: no waveform given!")
-        return
+        raise ValueError("waveform must be provided.")
+    waveform = np.asarray(waveform, dtype=complex)
+    if waveform.ndim != 1:
+        raise ValueError("waveform must be a 1D array.")
+    if not 0.0 <= CyclicPrefixFraction <= 1.0:
+        raise ValueError("CyclicPrefixFraction must be in the range [0, 1].")
+
     if carrier is None:
-        if nrb == None:
-            print("Error: nrb is needed without carrierConfig!")
-            return
-        if scs == None:
-            print("Error: scs is needed without carrierConfig!")
-            return
-        if initialNSlot == None:
-            print("Error: initialNSlot is needed without carrierConfig!")
-            return
-        carrier = nrCarrierConfig(1, NSizeGrid = nrb, NStartGrid = 0, SubcarrierSpacing = scs, NSlot = initialNSlot)
+        if nrb is None:
+            raise ValueError("nrb is needed without carrierConfig.")
+        if scs is None:
+            raise ValueError("scs is needed without carrierConfig.")
+        if initialNSlot is None:
+            raise ValueError("initialNSlot is needed without carrierConfig.")
     else:
-        nrb = carrier.NSizeGrid
-        scs = carrier.SubcarrierSpacing
-        initialNSlot = 0 if initialNSlot is None else initialNSlot
-        
-    if Nfft == None:
-        if SampleRate == None:
-            Nfft = nrOFDMInfo(nrb=nrb, scs=scs)["Nfft"]
-            SampleRate = int(Nfft * scs * 1000)
-        else:
-            Nfft = int(SampleRate // scs // 1000)
-    mu = (scs // 15) - 1
-    if CyclicPrefix == "normal":
-        N_cp1 = int(((144) * 2 ** (-mu) + 16) * (SampleRate / 30720000))
-        N_cp2 = int((144 * 2 ** (-mu)) * (SampleRate / 30720000))
-    else:
-        N_cp1 = int((512 * 2 ** (-mu)) * (SampleRate / 30720000))
-        N_cp2 = N_cp1
-    N_cp = np.zeros(carrier.SymbolsPerSlot, dtype=int)
-    for i in range(len(N_cp)):
-        N_cp[i] = N_cp1 if i == 0 or i == 7 * 2 ** (mu) else N_cp2
+        if nrb is None:
+            nrb = carrier.NSizeGrid
+        if initialNSlot is None:
+            initialNSlot = carrier.NSlot
+
+    if isinstance(initialNSlot, bool) or not isinstance(initialNSlot, (int, np.integer)) or initialNSlot < 0:
+        raise ValueError("initialNSlot must be a non-negative integer.")
+    initialNSlot = int(initialNSlot)
+
+    ofdm_info = nrOFDMInfo(
+        carrier=carrier,
+        nrb=nrb,
+        scs=scs,
+        CyclicPrefix=CyclicPrefix,
+        Nfft=Nfft,
+        SampleRate=SampleRate,
+    )
+    nfft = ofdm_info["Nfft"]
+    sample_rate = ofdm_info["SampleRate"]
+    cp_lengths_subframe = ofdm_info["CyclicPrefixLengths"]
+    symbol_lengths_subframe = ofdm_info["SymbolLengths"]
+    symbols_per_slot = ofdm_info["SymbolsPerSlot"]
+    slots_per_subframe = ofdm_info["SlotsPerSubframe"]
+    symbols_per_subframe = len(cp_lengths_subframe)
+
+    symbol_starts_subframe = np.zeros(symbols_per_subframe, dtype=int)
+    if symbols_per_subframe > 1:
+        symbol_starts_subframe[1:] = np.cumsum(symbol_lengths_subframe[:-1])
+
+    start_sym_in_subframe = (initialNSlot % slots_per_subframe) * symbols_per_slot
+    n_sc = int(nrb) * 12
+    sc_start = (nfft - n_sc) // 2
+    sc_end = sc_start + n_sc
+    fft_bins = np.arange(nfft)
 
     idx = 0
-    sym_pos_in_slot = initialNSlot
-    grid = np.zeros((nrb * 12, 0), "complex")
+    sym_idx = 0
+    symbols = []
 
-    sample_pos_in_slot = 0
-    for i in range(initialNSlot):
-        sample_pos_in_slot += Nfft + N_cp[i]
+    while True:
+        subframe_sym = (start_sym_in_subframe + sym_idx) % symbols_per_subframe
+        cp_len = int(cp_lengths_subframe[subframe_sym])
+        symbol_len = int(symbol_lengths_subframe[subframe_sym])
+        if idx + symbol_len > waveform.shape[0]:
+            break
 
-    symbols_per_slot = carrier.SymbolsPerSlot
-    while idx + Nfft <= waveform.shape[0]:
-        sym_pos_in_slot = sym_pos_in_slot % symbols_per_slot
-        cp_advance = int(CyclicPrefixFraction * N_cp[sym_pos_in_slot])
-        idx += cp_advance
-        symbol_t = waveform[idx:][:Nfft]
+        cp_advance = int(CyclicPrefixFraction * cp_len)
+        symbol_t = waveform[idx + cp_advance : idx + cp_advance + nfft]
         symbol_f = np.fft.fftshift(np.fft.fft(symbol_t))
 
-        symbol_f *= np.exp(1j*2*np.pi*(N_cp[sym_pos_in_slot] - cp_advance)/Nfft*np.arange(len(symbol_f)))
-        symbol_f *= np.exp(1j*np.pi*(N_cp[sym_pos_in_slot] - cp_advance))
+        cp_rem = cp_len - cp_advance
+        if cp_rem != 0:
+            symbol_f *= np.exp(1j * 2 * np.pi * cp_rem / nfft * fft_bins)
+            symbol_f *= np.exp(1j * np.pi * cp_rem)
 
-        symbol_f = symbol_f[Nfft // 2 - nrb * 12 // 2 : Nfft // 2 + nrb * 12 // 2]
+        symbol_f = symbol_f[sc_start:sc_end]
 
-        # phase compensation according to TS 38.211 section 5.4
-        if sym_pos_in_slot == 0:
-            sample_pos_in_slot = 0
-        sample_pos_in_slot += N_cp[sym_pos_in_slot]
-        # print(f'symbol {sym_pos_in_slot}, pos {sample_pos_in_slot}, CP {N_cp[sym_pos_in_slot]}, pos {idx - cp_advance}')
-        symbol_f *= np.exp(1j * 2 * np.pi * CarrierFrequency / SampleRate * sample_pos_in_slot)
-        sample_pos_in_slot += Nfft
+        # Phase compensation according to 3GPP TS 38.211 section 5.4
+        if CarrierFrequency != 0:
+            phase_sample_pos = int(symbol_starts_subframe[subframe_sym]) + cp_len
+            symbol_f *= np.exp(1j * 2 * np.pi * CarrierFrequency / sample_rate * phase_sample_pos)
 
-        grid = np.concatenate((grid, np.expand_dims(symbol_f, 1)), axis=1)
-        idx += Nfft + (N_cp[sym_pos_in_slot] - cp_advance)
-        # print(f'slot {slot}, cp_len {N_cp}')
-        sym_pos_in_slot = sym_pos_in_slot + 1
-    return grid
+        symbols.append(symbol_f)
+        idx += symbol_len
+        sym_idx += 1
+
+    if symbols:
+        return np.column_stack(symbols)
+    return np.zeros((n_sc, 0), dtype=complex)
