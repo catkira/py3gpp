@@ -27,7 +27,7 @@ def nrPDSCHDMRSIndices(carrier: nrCarrierConfig, cfg: nrPDSCHConfig):
         occupied_res = dmrs_full_range.reshape(-1, 2)[::3].ravel()
 
     # Calculates occupied symbols numbers. Time positions
-    occupied_syms = PDSCHDMRSSyms(cfg)
+    occupied_syms = PDSCHDMRSSyms(cfg, carrier.SymbolsPerSlot)
 
     dmrs_indices = np.array([], int)
     for idx, sym in enumerate(occupied_syms):

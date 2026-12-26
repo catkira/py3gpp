@@ -13,7 +13,7 @@ def nrPDSCHPTRSIndices(carrier: nrCarrierConfig, cfg: nrPDSCHConfig):
 
     frame_begin = cfg.NRBSize * min(cfg.PRBSet)
     frame_end = cfg.NRBSize * (max(cfg.PRBSet)+1)
-    frame_size = cfg.NRBSize * cfg.NSizeBWP
+    frame_size = cfg.NRBSize * (cfg.NSizeBWP or carrier.NSizeGrid)
 
     # Align with frequency offset based on DMRS type
     if cfg.DMRS.DMRSConfigurationType == 1:
@@ -40,8 +40,4 @@ def nrPDSCHPTRSIndices(carrier: nrCarrierConfig, cfg: nrPDSCHConfig):
     occupied_syms = PDSCHPTRSSyms(carrier, cfg)
 
     # Move PTRS indices to occupied symbols
-    ptrs_indices = np.array([occupied_res+(sym*frame_size) for sym in occupied_syms])
-    if len(ptrs_indices) > 0:
-        ptrs_indices = np.concatenate(ptrs_indices, axis=None)
-
-    return ptrs_indices
+    return (occupied_syms[:, None] * frame_size + occupied_res).ravel()
