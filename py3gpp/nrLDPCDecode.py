@@ -131,8 +131,8 @@ def nrLDPCDecode(in_, bgn, maxNumIter, Algorithm = 'Layered belief propagation',
                 Ri -= ti # reset the storage counter
                 ti = 0
                 for col in np.where(bm[lyr, :] != -1)[0]:
-                    # column alignment
-                    R[Ri, :] = _mul_sh(treg_short[ti, :], Zc - bm[lyr, col])
+                    # Reduce the inverse shift so a present block never passes -1 (absent) to _mul_sh.
+                    R[Ri, :] = _mul_sh(treg_short[ti, :], (-int(bm[lyr, col])) % Zc)
                     # addition
                     L[col * Zc :][: Zc] += R[Ri, :]
                     Ri += 1
